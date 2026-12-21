@@ -20,6 +20,7 @@ from torch.nn.utils.rnn import pad_sequence
 from torchdiffeq import odeint
 
 from f5_tts.model.modules import MelSpec
+from f5_tts.model.mr_stft import mr_stft_loss
 from f5_tts.model.utils import (
     default,
     exists,
@@ -299,8 +300,17 @@ class CFM(nn.Module):
             x=φ, cond=cond, text=text, time=time, drop_audio_cond=drop_audio_cond, drop_text=drop_text, mask=mask
         )
 
-        # flow matching loss
-        loss = F.mse_loss(pred, flow, reduction="none")
-        loss = loss[rand_span_mask]
+        # flow matching loss (mel-spectrogram loss), kept as before
+        mel_spec_loss = F.mse_loss(pred, flow, reduction="none")
+        mel_spec_loss = mel_spec_loss[rand_span_mask]
+        mel_spec_loss = mel_spec_loss.mean()
 
-        return loss.mean(), cond, pred
+        # MR-STFT (perceptual) loss: the same comparison (model output `pred`
+        # against the target `flow`) evaluated in the STFT (spectral) domain,
+        # restricted to the same training span as the mel-spectrogram loss.
+        mr_stft = mr_stft_loss(pred, flow, mask=rand_span_mask)
+
+        # total loss = mel-spectrogram loss + 0.1 * MR-STFT (perceptual) loss
+        total_loss = mel_spec_loss + 0.1 * mr_stft
+
+        return total_loss, cond, pred
